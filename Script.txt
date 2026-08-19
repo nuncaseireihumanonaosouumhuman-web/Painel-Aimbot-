@@ -1,0 +1,808 @@
+--[[
+    Painel Guloso - Rayfield UI Script (Versão FPS & Mobile Fix v3.1 - Correção AutoFire Mobile)
+    Desenvolvido por: By Doador De Scripts
+    Recursos: Aimbot Instantâneo, Auto Fire Automático (Mobile Fix), Estrela RGB Giratória no Crosshair,
+              Hitbox Invisível/Registradora e ESP Completo (Box, Nome, Vida, Esqueleto, Linhas, Highlight)
+--]]
+
+-- Carregando a Biblioteca Rayfield
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+-- Criando a Janela Principal
+local Window = Rayfield:CreateWindow({
+    Name = "Painel Guloso - Ultimate FPS v3.1",
+    LoadingTitle = "Carregando Painel Guloso...",
+    LoadingSubtitle = "By Doador De Scripts",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "PainelGulosoConfig",
+        FileName = "Config"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "",
+        RememberJoins = true
+    },
+    KeySystem = false
+})
+
+-- Serviços do Roblox
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- Configurações Globais
+local Settings = {
+    Aimbot = {
+        Enabled = false,
+        FOV = 120,
+        Smoothness = 0.1, -- Menor valor = Mais rápido
+        TargetPart = "Head",
+        VisibleCheck = true,
+        ShowFOV = true,
+        AutoLock = false,
+        AutoFire = false, -- Disparo automático sem travar o movimento no mobile
+        AutoFireDelay = 0.08 -- Frequência dos disparos
+    },
+    CrosshairStar = {
+        Enabled = true,    -- Ativar/Desativar Estrela Giratória RGB
+        Radius = 15,        -- Tamanho dos raios da estrela
+        Points = 5,         -- Quantidade de pontas da estrela
+        RotationSpeed = 3,  -- Velocidade de rotação
+        Thickness = 1.8
+    },
+    ESP = {
+        BoxEnabled = false,
+        NameEnabled = false,
+        HealthEnabled = false,
+        SkeletonEnabled = false,
+        LineEnabled = false,
+        HighlightEnabled = false,
+        RainbowSpeed = 1
+    },
+    Hitbox = {
+        Enabled = false,
+        Size = 8,
+        Part = "Head", -- "Head" ou "HumanoidRootPart"
+        Transparency = 0.6
+    }
+}
+
+-- Armazenamento de Tamanhos Originais para Restauração
+local OriginalSizes = {}
+
+-- Container Principal de Interface para ESPs
+local GuiContainer = Instance.new("ScreenGui")
+GuiContainer.Name = "PainelGulosoESP"
+GuiContainer.ResetOnSpawn = false
+pcall(function()
+    GuiContainer.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end)
+
+-- Círculo de FOV do Aimbot (Drawing)
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+FOVCircle.Radius = Settings.Aimbot.FOV
+FOVCircle.Color = Color3.fromRGB(255, 255, 255)
+FOVCircle.Thickness = 1.5
+FOVCircle.Filled = false
+FOVCircle.Visible = false
+
+-- ESTRELA RGB GIRATÓRIA NO CROSSHAIR (Drawing Lines)
+local StarLines = {}
+local currentStarRotation = 0
+
+local function BuildStarLines(numPoints)
+    -- Limpa linhas anteriores se mudou a quantidade
+    for _, line in ipairs(StarLines) do
+        pcall(function() line:Remove() end)
+    end
+    StarLines = {}
+
+    for i = 1, numPoints * 2 do
+        local line = Drawing.new("Line")
+        line.Thickness = Settings.CrosshairStar.Thickness
+        line.Visible = false
+        table.insert(StarLines, line)
+    end
+end
+
+BuildStarLines(Settings.CrosshairStar.Points)
+
+-- Função Auxiliar de Cor RGB Arco-Íris
+local function GetRainbowColor(speed)
+    local t = tick() * speed
+    return Color3.fromHSV(t % 1, 1, 1)
+end
+
+-- ==========================================================
+-- LÓGICA DO AIMBOT & AUTO FIRE (CORRIGIDO PARA MOBILE)
+-- ==========================================================
+
+local function IsPlayerVisible(targetChar)
+    if not targetChar then return false end
+    local part = targetChar:FindFirstChild(Settings.Aimbot.TargetPart) or targetChar:FindFirstChild("Head")
+    if not part then return false end
+
+    local origin = Camera.CFrame.Position
+    local direction = (part.Position - origin)
+
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    
+    local filterList = {LocalPlayer.Character, targetChar}
+    if Camera then table.insert(filterList, Camera) end
+    raycastParams.FilterDescendantsInstances = filterList
+    raycastParams.IgnoreWater = true
+
+    local result = workspace:Raycast(origin, direction, raycastParams)
+    return result == nil
+end
+
+local function GetClosestPlayer()
+    local closestPlayer = nil
+    local shortestDistance = Settings.Aimbot.FOV
+    local centerPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("Humanoid") and player.Character.Humanoid.Health > 0 then
+            local targetPart = player.Character:FindFirstChild(Settings.Aimbot.TargetPart)
+            if targetPart then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
+                if onScreen then
+                    local targetPos2D = Vector2.new(screenPos.X, screenPos.Y)
+                    local distance = (centerPos - targetPos2D).Magnitude
+
+                    if distance < shortestDistance then
+                        if Settings.Aimbot.VisibleCheck then
+                            if IsPlayerVisible(player.Character) then
+                                shortestDistance = distance
+                                closestPlayer = player
+                            end
+                        else
+                            shortestDistance = distance
+                            closestPlayer = player
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return closestPlayer
+end
+
+-- Sistema de disparo automático otimizado para dispositivos móveis
+local lastAutoFireTime = 0
+local touchId = 999999 -- ID único para evento de toque móvel
+
+local function TriggerAutoFire()
+    if tick() - lastAutoFireTime >= Settings.Aimbot.AutoFireDelay then
+        lastAutoFireTime = tick()
+        pcall(function()
+            local char = LocalPlayer.Character
+            
+            -- 1. Ativação via Ferramenta (Tool) Nativa - Não afeta o modo de controlo nem exibe o cursor
+            if char then
+                local tool = char:FindFirstChildOfClass("Tool")
+                if tool then
+                    tool:Activate()
+                    return
+                end
+            end
+
+            -- 2. Disparo por Toque Móvel (Evita a criação da seta do rato no ecrã)
+            if UserInputService.TouchEnabled then
+                local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                VirtualInputManager:SendTouchEvent(touchId, 0, center.X, center.Y)
+                task.wait(0.01)
+                VirtualInputManager:SendTouchEvent(touchId, 2, center.X, center.Y)
+            else
+                -- 3. Caso esteja num PC
+                if mouse1click then
+                    mouse1click()
+                end
+            end
+        end)
+    end
+end
+
+-- LOOP DE ATUALIZAÇÃO DO AIMBOT E DA ESTRELA RGB
+RunService.RenderStepped:Connect(function(deltaTime)
+    local centerScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local rgbColor = GetRainbowColor(Settings.ESP.RainbowSpeed)
+
+    -- 1. Atualizar FOV
+    FOVCircle.Position = centerScreen
+    FOVCircle.Radius = Settings.Aimbot.FOV
+    FOVCircle.Visible = Settings.Aimbot.ShowFOV and Settings.Aimbot.Enabled
+
+    -- 2. Atualizar Aimbot & AutoFire
+    local isPressed = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) or Settings.Aimbot.AutoLock or UserInputService.TouchEnabled
+    if Settings.Aimbot.Enabled then
+        local target = GetClosestPlayer()
+        if target and target.Character and target.Character:FindFirstChild(Settings.Aimbot.TargetPart) then
+            if isPressed then
+                local targetPart = target.Character[Settings.Aimbot.TargetPart]
+                local targetCFrame = CFrame.new(Camera.CFrame.Position, targetPart.Position)
+                
+                if Settings.Aimbot.Smoothness <= 0.15 then
+                    Camera.CFrame = targetCFrame
+                else
+                    Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Settings.Aimbot.Smoothness)
+                end
+            end
+
+            -- Disparo automático se ativado e houver alvo focado
+            if Settings.Aimbot.AutoFire then
+                TriggerAutoFire()
+            end
+        end
+    end
+
+    -- 3. Desenhar/Girar a Estrela RGB na Mira
+    if Settings.CrosshairStar.Enabled then
+        currentStarRotation = currentStarRotation + (Settings.CrosshairStar.RotationSpeed * deltaTime)
+        local points = Settings.CrosshairStar.Points
+        local outerRadius = Settings.CrosshairStar.Radius
+        local innerRadius = outerRadius * 0.4
+        local vertices = {}
+
+        for i = 0, (points * 2) - 1 do
+            local angle = currentStarRotation + (i * math.pi / points)
+            local r = (i % 2 == 0) and outerRadius or innerRadius
+            local x = centerScreen.X + r * math.cos(angle)
+            local y = centerScreen.Y + r * math.sin(angle)
+            table.insert(vertices, Vector2.new(x, y))
+        end
+
+        local totalSegs = #vertices
+        for i = 1, totalSegs do
+            local p1 = vertices[i]
+            local p2 = vertices[(i % totalSegs) + 1]
+            local line = StarLines[i]
+
+            if line then
+                line.From = p1
+                line.To = p2
+                line.Color = rgbColor
+                line.Thickness = Settings.CrosshairStar.Thickness
+                line.Visible = true
+            end
+        end
+    else
+        for _, line in ipairs(StarLines) do
+            line.Visible = false
+        end
+    end
+end)
+
+-- ==========================================================
+-- LÓGICA DO ESP UNIFICADO (BOX, NOME, VIDA, ESQUELETO, TRACERS, HIGHLIGHT)
+-- ==========================================================
+
+local function CreateLine()
+    local line = Instance.new("Frame")
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.BorderSizePixel = 0
+    line.Visible = false
+    line.Parent = GuiContainer
+    return line
+end
+
+local function UpdateLine(lineFrame, p1, p2, color)
+    local distance = (p2 - p1).Magnitude
+    local angle = math.atan2(p2.Y - p1.Y, p2.X - p1.X)
+
+    lineFrame.Size = UDim2.new(0, distance, 0, 1.5)
+    lineFrame.Position = UDim2.new(0, (p1.X + p2.X) / 2, 0, (p1.Y + p2.Y) / 2)
+    lineFrame.Rotation = math.deg(angle)
+    lineFrame.BackgroundColor3 = color
+    lineFrame.Visible = true
+end
+
+local function CreatePlayerESP(player)
+    if player == LocalPlayer then return end
+
+    local boxFrame = Instance.new("Frame")
+    boxFrame.Name = "Box_" .. player.Name
+    boxFrame.BackgroundTransparency = 1
+    boxFrame.BorderSizePixel = 2
+    boxFrame.Visible = false
+    boxFrame.Parent = GuiContainer
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Name = "Name_" .. player.Name
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Font = Enum.Font.SourceSansBold
+    nameLabel.TextSize = 13
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.TextStrokeTransparency = 0
+    nameLabel.Visible = false
+    nameLabel.Parent = GuiContainer
+
+    local healthBarBackground = Instance.new("Frame")
+    healthBarBackground.Name = "HealthBG_" .. player.Name
+    healthBarBackground.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    healthBarBackground.BorderSizePixel = 1
+    healthBarBackground.Visible = false
+    healthBarBackground.Parent = GuiContainer
+
+    local healthBar = Instance.new("Frame")
+    healthBar.Name = "HealthBar_" .. player.Name
+    healthBar.BorderSizePixel = 0
+    healthBar.Parent = healthBarBackground
+
+    local tracerLine = CreateLine()
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "GulosoHighlight_" .. player.Name
+    highlight.FillTransparency = 0.5
+    highlight.OutlineTransparency = 0
+    highlight.Enabled = false
+
+    local skeletonLines = {
+        HeadToTorso = CreateLine(),
+        TorsoToLeftArm = CreateLine(),
+        TorsoToRightArm = CreateLine(),
+        TorsoToLeftLeg = CreateLine(),
+        TorsoToRightLeg = CreateLine()
+    }
+
+    local function Cleanup()
+        boxFrame:Destroy()
+        nameLabel:Destroy()
+        healthBarBackground:Destroy()
+        tracerLine:Destroy()
+        highlight:Destroy()
+        for _, line in pairs(skeletonLines) do
+            line:Destroy()
+        end
+    end
+
+    local conn
+    conn = RunService.RenderStepped:Connect(function()
+        local char = player.Character
+        if not char or not char:FindFirstChild("HumanoidRootPart") or not char:FindFirstChild("Humanoid") or char.Humanoid.Health <= 0 then
+            boxFrame.Visible = false
+            nameLabel.Visible = false
+            healthBarBackground.Visible = false
+            tracerLine.Visible = false
+            highlight.Enabled = false
+            for _, line in pairs(skeletonLines) do line.Visible = false end
+
+            if not player.Parent then
+                Cleanup()
+                conn:Disconnect()
+            end
+            return
+        end
+
+        local hrp = char.HumanoidRootPart
+        local head = char:FindFirstChild("Head") or hrp
+        local humanoid = char.Humanoid
+        local rgb = GetRainbowColor(Settings.ESP.RainbowSpeed)
+
+        -- Highlight (Chams)
+        if Settings.ESP.HighlightEnabled then
+            if highlight.Parent ~= char then
+                highlight.Adornee = char
+                highlight.Parent = char
+            end
+            highlight.Enabled = true
+            highlight.FillColor = rgb
+            highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+        else
+            highlight.Enabled = false
+        end
+
+        local hrpPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+
+        if onScreen then
+            local headPos = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
+            local legPos = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3, 0))
+
+            local height = math.abs(headPos.Y - legPos.Y)
+            local width = height * 0.65
+            local boxX = hrpPos.X - width / 2
+            local boxY = hrpPos.Y - height / 2
+
+            if Settings.ESP.BoxEnabled then
+                boxFrame.Size = UDim2.new(0, width, 0, height)
+                boxFrame.Position = UDim2.new(0, boxX, 0, boxY)
+                boxFrame.BorderColor3 = rgb
+                boxFrame.Visible = true
+            else
+                boxFrame.Visible = false
+            end
+
+            if Settings.ESP.NameEnabled then
+                local dist = math.floor((LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and (LocalPlayer.Character.HumanoidRootPart.Position - hrp.Position).Magnitude) or 0)
+                nameLabel.Text = player.Name .. " [" .. dist .. "m]"
+                nameLabel.Position = UDim2.new(0, hrpPos.X, 0, boxY - 18)
+                nameLabel.Visible = true
+            else
+                nameLabel.Visible = false
+            end
+
+            if Settings.ESP.HealthEnabled then
+                local healthPercent = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+                healthBarBackground.Size = UDim2.new(0, 4, 0, height)
+                healthBarBackground.Position = UDim2.new(0, boxX - 7, 0, boxY)
+                
+                healthBar.Size = UDim2.new(1, 0, healthPercent, 0)
+                healthBar.Position = UDim2.new(0, 0, 1 - healthPercent, 0)
+                healthBar.BackgroundColor3 = Color3.fromRGB(255, 0, 0):Lerp(Color3.fromRGB(0, 255, 0), healthPercent)
+                
+                healthBarBackground.Visible = true
+            else
+                healthBarBackground.Visible = false
+            end
+
+            if Settings.ESP.LineEnabled then
+                local screenOrigin = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+                UpdateLine(tracerLine, screenOrigin, Vector2.new(hrpPos.X, hrpPos.Y), rgb)
+            else
+                tracerLine.Visible = false
+            end
+
+            if Settings.ESP.SkeletonEnabled then
+                local isR15 = humanoid.RigType == Enum.HumanoidRigType.R15
+
+                local headPart = char:FindFirstChild("Head")
+                local torsoPart = isR15 and char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+                local leftArm = isR15 and char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+                local rightArm = isR15 and char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+                local leftLeg = isR15 and char:FindFirstChild("LeftFoot") or char:FindFirstChild("Left Leg")
+                local rightLeg = isR15 and char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Leg")
+
+                if headPart and torsoPart and leftArm and rightArm and leftLeg and rightLeg then
+                    local pHead, vis1 = Camera:WorldToViewportPoint(headPart.Position)
+                    local pTorso, vis2 = Camera:WorldToViewportPoint(torsoPart.Position)
+                    local pLArm, vis3 = Camera:WorldToViewportPoint(leftArm.Position)
+                    local pRArm, vis4 = Camera:WorldToViewportPoint(rightArm.Position)
+                    local pLLeg, vis5 = Camera:WorldToViewportPoint(leftLeg.Position)
+                    local pRLeg, vis6 = Camera:WorldToViewportPoint(rightLeg.Position)
+
+                    if vis1 and vis2 then UpdateLine(skeletonLines.HeadToTorso, Vector2.new(pHead.X, pHead.Y), Vector2.new(pTorso.X, pTorso.Y), rgb) end
+                    if vis2 and vis3 then UpdateLine(skeletonLines.TorsoToLeftArm, Vector2.new(pTorso.X, pTorso.Y), Vector2.new(pLArm.X, pLArm.Y), rgb) end
+                    if vis2 and vis4 then UpdateLine(skeletonLines.TorsoToRightArm, Vector2.new(pTorso.X, pTorso.Y), Vector2.new(pRArm.X, pRArm.Y), rgb) end
+                    if vis2 and vis5 then UpdateLine(skeletonLines.TorsoToLeftLeg, Vector2.new(pTorso.X, pTorso.Y), Vector2.new(pLLeg.X, pLLeg.Y), rgb) end
+                    if vis2 and vis6 then UpdateLine(skeletonLines.TorsoToRightLeg, Vector2.new(pTorso.X, pTorso.Y), Vector2.new(pRLeg.X, pRLeg.Y), rgb) end
+                else
+                    for _, line in pairs(skeletonLines) do line.Visible = false end
+                end
+            else
+                for _, line in pairs(skeletonLines) do line.Visible = false end
+            end
+        else
+            boxFrame.Visible = false
+            nameLabel.Visible = false
+            healthBarBackground.Visible = false
+            tracerLine.Visible = false
+            for _, line in pairs(skeletonLines) do line.Visible = false end
+        end
+    end)
+end
+
+for _, p in pairs(Players:GetPlayers()) do
+    CreatePlayerESP(p)
+end
+Players.PlayerAdded:Connect(CreatePlayerESP)
+
+-- ==========================================================
+-- LÓGICA DE HITBOX CORRIGIDA E INVISÍVEL
+-- ==========================================================
+
+local function ApplyHitboxToPart(part)
+    if not part then return end
+
+    if not OriginalSizes[part] then
+        OriginalSizes[part] = {
+            Size = part.Size,
+            Transparency = part.Transparency,
+            CanCollide = part.CanCollide
+        }
+    end
+
+    part.Size = Vector3.new(Settings.Hitbox.Size, Settings.Hitbox.Size, Settings.Hitbox.Size)
+    part.Transparency = Settings.Hitbox.Transparency
+    part.CanCollide = false
+    part.Massless = true
+    
+    pcall(function()
+        part.CanQuery = true
+    end)
+end
+
+local function ResetHitboxes()
+    for part, original in pairs(OriginalSizes) do
+        if part and part.Parent then
+            part.Size = original.Size
+            part.Transparency = original.Transparency
+            part.CanCollide = original.CanCollide
+            part.Material = Enum.Material.SmoothPlastic
+        end
+    end
+    OriginalSizes = {}
+end
+
+RunService.RenderStepped:Connect(function()
+    if not Settings.Hitbox.Enabled then return end
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("Humanoid") and player.Character.Humanoid.Health > 0 then
+            local part = player.Character:FindFirstChild(Settings.Hitbox.Part)
+            if part then
+                ApplyHitboxToPart(part)
+            end
+        end
+    end
+end)
+
+-- ==========================================================
+-- INTERFACE GRÁFICA (PAINEL GULOSO)
+-- ==========================================================
+
+-- Tab Aimbot
+local AimbotTab = Window:CreateTab("Aimbot & AutoFire", 4483362458)
+
+AimbotTab:CreateToggle({
+    Name = "Ativar Aimbot",
+    CurrentValue = false,
+    Flag = "AimbotToggle",
+    Callback = function(Value)
+        Settings.Aimbot.Enabled = Value
+    end,
+})
+
+AimbotTab:CreateToggle({
+    Name = "🔥 Auto Fire (Tiro Automático)",
+    CurrentValue = false,
+    Flag = "AutoFireToggle",
+    Callback = function(Value)
+        Settings.Aimbot.AutoFire = Value
+    end,
+})
+
+AimbotTab:CreateToggle({
+    Name = "Auto-Lock (Fixar no Alvo Sem Pressionar)",
+    CurrentValue = false,
+    Flag = "AutoLockToggle",
+    Callback = function(Value)
+        Settings.Aimbot.AutoLock = Value
+    end,
+})
+
+AimbotTab:CreateToggle({
+    Name = "Wallcheck (Apenas Inimigos Visíveis)",
+    CurrentValue = true,
+    Flag = "VisibleCheckToggle",
+    Callback = function(Value)
+        Settings.Aimbot.VisibleCheck = Value
+    end,
+})
+
+AimbotTab:CreateToggle({
+    Name = "Mostrar Círculo FOV",
+    CurrentValue = true,
+    Flag = "FOVToggle",
+    Callback = function(Value)
+        Settings.Aimbot.ShowFOV = Value
+    end,
+})
+
+AimbotTab:CreateSlider({
+    Name = "Tamanho do FOV",
+    Range = {30, 400},
+    Increment = 5,
+    Suffix = "px",
+    CurrentValue = 120,
+    Flag = "FOVSlider",
+    Callback = function(Value)
+        Settings.Aimbot.FOV = Value
+    end,
+})
+
+AimbotTab:CreateSlider({
+    Name = "Suavização (0.01 = Instantâneo)",
+    Range = {0.01, 1},
+    Increment = 0.01,
+    Suffix = "",
+    CurrentValue = 0.1,
+    Flag = "SmoothnessSlider",
+    Callback = function(Value)
+        Settings.Aimbot.Smoothness = Value
+    end,
+})
+
+AimbotTab:CreateDropdown({
+    Name = "Parte Alvo",
+    Options = {"Head", "HumanoidRootPart"},
+    CurrentOption = {"Head"},
+    MultipleOptions = false,
+    Flag = "TargetDropdown",
+    Callback = function(Option)
+        Settings.Aimbot.TargetPart = Option[1]
+    end,
+})
+
+-- Tab Estrela RGB & Crosshair
+local StarTab = Window:CreateTab("Mira Estrela RGB", 4483362458)
+
+StarTab:CreateToggle({
+    Name = "⭐ Ativar Estrela Giratória RGB",
+    CurrentValue = true,
+    Flag = "StarToggle",
+    Callback = function(Value)
+        Settings.CrosshairStar.Enabled = Value
+    end,
+})
+
+StarTab:CreateSlider({
+    Name = "Tamanho da Estrela",
+    Range = {8, 40},
+    Increment = 1,
+    Suffix = "px",
+    CurrentValue = 15,
+    Flag = "StarSizeSlider",
+    Callback = function(Value)
+        Settings.CrosshairStar.Radius = Value
+    end,
+})
+
+StarTab:CreateSlider({
+    Name = "Velocidade de Rotação",
+    Range = {0.5, 10},
+    Increment = 0.5,
+    Suffix = "x",
+    CurrentValue = 3,
+    Flag = "StarRotSlider",
+    Callback = function(Value)
+        Settings.CrosshairStar.RotationSpeed = Value
+    end,
+})
+
+StarTab:CreateSlider({
+    Name = "Pontas da Estrela",
+    Range = {3, 8},
+    Increment = 1,
+    Suffix = " pontas",
+    CurrentValue = 5,
+    Flag = "StarPointsSlider",
+    Callback = function(Value)
+        Settings.CrosshairStar.Points = Value
+        BuildStarLines(Value)
+    end,
+})
+
+-- Tab ESP Geral
+local VisualsTab = Window:CreateTab("Visuals (ESP)", 4483362458)
+
+VisualsTab:CreateToggle({
+    Name = "ESP Box 2D RGB",
+    CurrentValue = false,
+    Flag = "BoxESPToggle",
+    Callback = function(Value)
+        Settings.ESP.BoxEnabled = Value
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "ESP Nome & Distância",
+    CurrentValue = false,
+    Flag = "NameESPToggle",
+    Callback = function(Value)
+        Settings.ESP.NameEnabled = Value
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "ESP Barra de Vida (Health)",
+    CurrentValue = false,
+    Flag = "HealthESPToggle",
+    Callback = function(Value)
+        Settings.ESP.HealthEnabled = Value
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "ESP Esqueleto (Skeleton)",
+    CurrentValue = false,
+    Flag = "SkeletonESPToggle",
+    Callback = function(Value)
+        Settings.ESP.SkeletonEnabled = Value
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "ESP Linhas / Tracers",
+    CurrentValue = false,
+    Flag = "LineESPToggle",
+    Callback = function(Value)
+        Settings.ESP.LineEnabled = Value
+    end,
+})
+
+VisualsTab:CreateToggle({
+    Name = "ESP Highlight / Chams RGB",
+    CurrentValue = false,
+    Flag = "HighlightESPToggle",
+    Callback = function(Value)
+        Settings.ESP.HighlightEnabled = Value
+    end,
+})
+
+VisualsTab:CreateSlider({
+    Name = "Velocidade RGB",
+    Range = {0.1, 5},
+    Increment = 0.1,
+    Suffix = "x",
+    CurrentValue = 1,
+    Flag = "RainbowSpeedSlider",
+    Callback = function(Value)
+        Settings.ESP.RainbowSpeed = Value
+    end,
+})
+
+-- Tab Hitbox
+local HitboxTab = Window:CreateTab("Hitbox FPS", 4483362458)
+
+HitboxTab:CreateToggle({
+    Name = "Ativar Hitbox Expandida",
+    CurrentValue = false,
+    Flag = "HitboxToggle",
+    Callback = function(Value)
+        Settings.Hitbox.Enabled = Value
+        if not Value then
+            ResetHitboxes()
+        end
+    end,
+})
+
+HitboxTab:CreateDropdown({
+    Name = "Parte da Hitbox",
+    Options = {"Head", "HumanoidRootPart"},
+    CurrentOption = {"Head"},
+    MultipleOptions = false,
+    Flag = "HitboxPartDropdown",
+    Callback = function(Option)
+        ResetHitboxes()
+        Settings.Hitbox.Part = Option[1]
+    end,
+})
+
+HitboxTab:CreateSlider({
+    Name = "Tamanho da Hitbox",
+    Range = {2, 30},
+    Increment = 1,
+    Suffix = " studs",
+    CurrentValue = 8,
+    Flag = "HitboxSizeSlider",
+    Callback = function(Value)
+        Settings.Hitbox.Size = Value
+    end,
+})
+
+HitboxTab:CreateSlider({
+    Name = "Transparência (1 = Invisível)",
+    Range = {0, 1},
+    Increment = 0.05,
+    Suffix = "",
+    CurrentValue = 0.6,
+    Flag = "TransparencySlider",
+    Callback = function(Value)
+        Settings.Hitbox.Transparency = Value
+    end,
+})
+
+-- Notificação Inicial
+Rayfield:Notify({
+    Title = "Painel Guloso v3.1 Carregado!",
+    Content = "Auto Fire para Mobile corrigido sem criar o cursor de rato.",
+    Duration = 5,
+    Image = 4483362458,
+})
